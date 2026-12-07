@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# IDE & OS
+.idea/
+.vscode/
+.DS_Store
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Model weights & large binaries
+models/pplx-decider-flash-v1.3-4bit/
+*.safetensors
+*.bin
+*.gguf
+*.pt
+*.pth
+*.onnx
+
+# Runtime & user data
+data/
+logs/
+*.log

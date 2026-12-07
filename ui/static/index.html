@@ -1,0 +1,1796 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Coding Agent — Control &amp; Trace</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --panel: #161b22;
+      --panel-2: #1c2128;
+      --elevated: #21262d;
+      --border: #30363d;
+      --border-soft: #262c34;
+      --text: #e6edf3;
+      --text-muted: #8b949e;
+      --text-dim: #6e7681;
+      --accent: #58a6ff;
+      --green: #3fb950;
+      --green-bg: rgba(63, 185, 80, 0.14);
+      --red: #f85149;
+      --red-bg: rgba(248, 81, 73, 0.14);
+      --amber: #d29922;
+      --amber-bg: rgba(210, 153, 34, 0.15);
+      --purple: #a371f7;
+      --purple-bg: rgba(163, 113, 247, 0.14);
+      --blue-bg: rgba(88, 166, 255, 0.14);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.45;
+      overflow: hidden;
+    }
+
+    button, input, select, textarea {
+      font-family: inherit;
+      font-size: inherit;
+      color: var(--text);
+    }
+
+    .app {
+      display: flex;
+      height: 100vh;
+      width: 100vw;
+      overflow: hidden;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      width: 268px;
+      min-width: 268px;
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      transition: margin-left 0.18s ease;
+    }
+    .sidebar.collapsed {
+      margin-left: -268px;
+    }
+    .sidebar-header {
+      padding: 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .brand {
+      font-weight: 600;
+      font-size: 13px;
+      letter-spacing: 0.01em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+    .runs-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .run-item {
+      padding: 9px 10px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      background: transparent;
+      text-align: left;
+      width: 100%;
+    }
+    .run-item:hover {
+      background: var(--panel-2);
+      border-color: var(--border-soft);
+    }
+    .run-item.active {
+      background: var(--elevated);
+      border-color: var(--border);
+    }
+    .run-item-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .run-goal-preview {
+      font-size: 12px;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .run-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    /* Buttons & Inputs */
+    .btn {
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 11px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) {
+      background: #2b3139;
+      border-color: #444c56;
+    }
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .btn-primary {
+      background: #238636;
+      border-color: rgba(240, 246, 252, 0.1);
+      color: #fff;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: #2ea043;
+    }
+    .btn-danger {
+      background: #da3633;
+      border-color: rgba(240, 246, 252, 0.1);
+      color: #fff;
+    }
+    .btn-danger:hover:not(:disabled) {
+      background: #f85149;
+    }
+    .btn-sm {
+      padding: 4px 8px;
+      font-size: 12px;
+    }
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--text-muted);
+    }
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--elevated);
+      color: var(--text);
+    }
+
+    .input, .select, .textarea {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      outline: none;
+    }
+    .input:focus, .select:focus, .textarea:focus {
+      border-color: var(--accent);
+    }
+
+    /* Main Layout */
+    .main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      height: 100vh;
+    }
+
+    .topbar {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .ws-group {
+      flex: 1;
+      min-width: 260px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .ws-input {
+      flex: 1;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+
+    .status-badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .status-IDLE { background: var(--elevated); color: var(--text-muted); }
+    .status-RUNNING { background: var(--blue-bg); color: var(--accent); }
+    .status-BLOCKED { background: var(--amber-bg); color: var(--amber); }
+    .status-COMPLETED { background: var(--green-bg); color: var(--green); }
+    .status-STOPPED, .status-INTERRUPTED { background: var(--amber-bg); color: var(--amber); }
+    .status-FAILED, .status-ERROR, .status-MAX_STEPS_EXCEEDED { background: var(--red-bg); color: var(--red); }
+
+    .pulse {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      animation: pulse 1.3s infinite ease-in-out;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.8); }
+    }
+
+    /* Settings Popover */
+    .settings-wrap {
+      position: relative;
+    }
+    .settings-popover {
+      position: absolute;
+      top: calc(100% + 6px);
+      right: 0;
+      width: 280px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      z-index: 40;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .settings-popover.open { display: flex; }
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .setting-row input[type="number"] {
+      width: 72px;
+    }
+
+    /* Task / Goal Bar */
+    .goal-bar {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 14px;
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+    }
+    .goal-textarea {
+      flex: 1;
+      min-height: 54px;
+      max-height: 150px;
+      resize: vertical;
+      line-height: 1.45;
+    }
+    .goal-readonly {
+      flex: 1;
+      font-size: 13px;
+      color: var(--text);
+      white-space: pre-wrap;
+      max-height: 90px;
+      overflow-y: auto;
+      padding: 2px 0;
+    }
+    .goal-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 3px;
+    }
+
+    /* Blocked Reply Bar */
+    .blocked-bar {
+      background: var(--amber-bg);
+      border-bottom: 1px solid rgba(210, 153, 34, 0.4);
+      padding: 10px 14px;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .blocked-bar.visible { display: flex; }
+    .blocked-question {
+      font-weight: 500;
+      color: #f0c674;
+      white-space: pre-wrap;
+    }
+    .blocked-form {
+      display: flex;
+      gap: 8px;
+    }
+    .blocked-form input {
+      flex: 1;
+    }
+
+    /* Toolbar */
+    .toolbar {
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      padding: 7px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .filter-pills {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--text-muted);
+      padding: 3px 9px;
+      border-radius: 999px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .pill:hover {
+      background: var(--panel);
+      color: var(--text);
+    }
+    .pill.active {
+      background: var(--elevated);
+      border-color: var(--border);
+      color: var(--text);
+      font-weight: 500;
+    }
+    .toolbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .toggle-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    /* Workspace Split */
+    .content-split {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .timeline-pane {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .timeline-pane > * {
+      flex-shrink: 0;
+    }
+    .state-pane {
+      width: 330px;
+      min-width: 330px;
+      border-left: 1px solid var(--border);
+      background: var(--panel);
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .state-pane.hidden { display: none; }
+
+    /* Cards */
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .card-header {
+      padding: 8px 12px;
+      background: var(--panel-2);
+      border-bottom: 1px solid var(--border-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .card-title-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .card-title-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 11px;
+      color: var(--text-muted);
+      font-family: var(--mono);
+    }
+    .step-tag {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      background: var(--bg);
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border-soft);
+    }
+    .role-badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 4px;
+    }
+    .role-step_planner { background: var(--blue-bg); color: var(--accent); }
+    .role-executor { background: var(--green-bg); color: var(--green); }
+    .role-verifier { background: var(--amber-bg); color: var(--amber); }
+    .role-system { background: var(--elevated); color: var(--text-muted); }
+
+    .ok-tag { color: var(--green); font-weight: 600; }
+    .err-tag { color: var(--red); font-weight: 600; }
+    .wait-tag { color: var(--accent); font-weight: 600; }
+
+    /* Model Call Sections */
+    .card-tabs {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 4px 10px 0;
+      border-bottom: 1px solid var(--border-soft);
+      background: var(--panel);
+    }
+    .tab-btn {
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      color: var(--text-muted);
+      padding: 6px 10px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .tab-btn:hover { color: var(--text); }
+    .tab-btn.active {
+      color: var(--text);
+      border-bottom-color: var(--accent);
+    }
+    .tab-count {
+      font-family: var(--mono);
+      font-size: 10px;
+      background: var(--elevated);
+      padding: 1px 5px;
+      border-radius: 999px;
+      color: var(--text-muted);
+    }
+
+    .card-body {
+      padding: 10px 12px;
+    }
+    .code-box {
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.5;
+      background: var(--bg);
+      border: 1px solid var(--border-soft);
+      border-radius: 6px;
+      padding: 10px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-x: auto;
+      max-height: 520px;
+      overflow-y: auto;
+      margin: 0;
+    }
+    .thoughts-box {
+      color: #c9d1d9;
+      border-left: 3px solid var(--purple);
+    }
+    .section-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    /* Tool items inside card or standalone */
+    .tool-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .tool-item {
+      background: var(--bg);
+      border: 1px solid var(--border-soft);
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .tool-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .tool-name {
+      font-family: var(--mono);
+      font-weight: 600;
+      color: var(--accent);
+      font-size: 12px;
+    }
+    .tool-args, .tool-result {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: var(--text-muted);
+      margin-top: 4px;
+      max-height: 260px;
+      overflow-y: auto;
+    }
+    .tool-result {
+      color: var(--text);
+      border-top: 1px dashed var(--border-soft);
+      padding-top: 6px;
+      margin-top: 6px;
+    }
+
+    /* Compact Event Cards (Verification, Terminated, Blocked) */
+    .event-banner {
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .event-banner.ok { border-color: rgba(63, 185, 80, 0.4); background: rgba(63, 185, 80, 0.06); }
+    .event-banner.err { border-color: rgba(248, 81, 73, 0.45); background: rgba(248, 81, 73, 0.07); }
+    .event-banner.warn { border-color: rgba(210, 153, 34, 0.45); background: rgba(210, 153, 34, 0.07); }
+
+    /* State Sidebar */
+    .state-section-title {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+    .todo-lines {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      white-space: pre-wrap;
+      line-height: 1.55;
+      color: var(--text);
+    }
+    .file-chip-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .file-chip {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 4px 7px;
+      background: var(--bg);
+      border: 1px solid var(--border-soft);
+      border-radius: 5px;
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .file-chip span:first-child {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Empty state */
+    .empty-state {
+      margin: auto;
+      text-align: center;
+      color: var(--text-muted);
+      max-width: 420px;
+      padding: 32px 16px;
+    }
+    .empty-state h3 {
+      margin: 0 0 8px;
+      color: var(--text);
+      font-size: 15px;
+    }
+
+    /* Folder Browser Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: min(640px, 92vw);
+      max-height: 80vh;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+    }
+    .modal-header {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 600;
+    }
+    .modal-subbar {
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border-soft);
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .modal-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 14px;
+      min-height: 240px;
+    }
+    .dir-row {
+      padding: 7px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    .dir-row:hover { background: var(--elevated); }
+    .modal-footer {
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+<div class="app">
+  <!-- Sidebar: Runs -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-header">
+      <div class="brand"><span class="brand-dot"></span>Coding Agent</div>
+      <button class="btn btn-sm" id="newRunBtn">+ New</button>
+    </div>
+    <div class="runs-list" id="runsList"></div>
+  </aside>
+
+  <!-- Main Column -->
+  <div class="main">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <button class="btn btn-sm btn-ghost" id="toggleSidebarBtn" title="Toggle Runs Sidebar">☰</button>
+
+      <div class="ws-group">
+        <input
+          type="text"
+          class="input ws-input"
+          id="workspaceInput"
+          placeholder="/path/to/workspace"
+          title="Agent workspace directory"
+        />
+        <button class="btn btn-sm" id="browseBtn">Browse...</button>
+        <button class="btn btn-sm" id="nativePickBtn" title="Choose folder via Finder (macOS)">Finder</button>
+      </div>
+
+      <select class="select" id="providerSelect" title="Model Provider">
+        <option value="laguna" selected>Laguna XS 2.1 (Poolside 33B)</option>
+        <option value="nemotron">Nemotron 3.5 Lightning (30B)</option>
+        <option value="nemotron-bolt">Nemotron 3.5 Bolt (E4B)</option>
+        <option value="openai">OpenAI-Compatible (Custom)</option>
+      </select>
+
+      <div class="settings-wrap">
+        <button class="btn btn-sm" id="settingsBtn">Options ▾</button>
+        <div class="settings-popover" id="settingsPopover">
+          <div class="setting-row">
+            <span>Max steps</span>
+            <input type="number" class="input" id="maxStepsInput" value="30" min="1" max="200" />
+          </div>
+          <div class="setting-row">
+            <span>Max executor turns/step</span>
+            <input type="number" class="input" id="maxExecutorTurnsInput" value="24" min="1" max="50" />
+          </div>
+          <label class="setting-row" style="cursor:pointer;">
+            <span>Create workspace if missing</span>
+            <input type="checkbox" id="createWorkspaceInput" />
+          </label>
+          <label class="setting-row" style="cursor:pointer;">
+            <span>Disable auto-verify</span>
+            <input type="checkbox" id="noVerifyInput" />
+          </label>
+        </div>
+      </div>
+
+      <span class="status-badge status-IDLE" id="statusBadge">IDLE</span>
+
+      <button class="btn btn-primary" id="runBtn">Run Agent</button>
+      <button class="btn btn-danger" id="stopBtn" style="display:none;">Stop</button>
+    </header>
+
+    <!-- Goal / Task Input -->
+    <section class="goal-bar" id="goalBar">
+      <div style="flex:1; min-width:0;">
+        <div class="goal-label" id="goalLabel">Task / Goal</div>
+        <textarea
+          class="textarea goal-textarea"
+          id="goalInput"
+          placeholder="Describe the task for the agent (Cmd/Ctrl+Enter to run)..."
+        ></textarea>
+        <div class="goal-readonly" id="goalReadonly" style="display:none;"></div>
+      </div>
+    </section>
+
+    <!-- Blocked / Ask User Bar -->
+    <section class="blocked-bar" id="blockedBar">
+      <div class="blocked-question" id="blockedQuestion"></div>
+      <div class="blocked-form">
+        <input type="text" class="input" id="replyInput" placeholder="Enter your reply to the agent..." />
+        <button class="btn btn-primary btn-sm" id="sendReplyBtn">Send</button>
+      </div>
+    </section>
+
+    <!-- Timeline Toolbar -->
+    <div class="toolbar">
+      <div class="filter-pills" id="roleFilters">
+        <button class="pill active" data-filter="all">All</button>
+        <button class="pill" data-filter="step_planner">Step Planner</button>
+        <button class="pill" data-filter="executor">Executor</button>
+        <button class="pill" data-filter="tools">Tools &amp; Verify</button>
+      </div>
+      <div class="toolbar-actions">
+        <label class="toggle-label">
+          <input type="checkbox" id="autoScrollToggle" checked /> Auto-scroll
+        </label>
+        <button class="btn btn-sm" id="copyTraceBtn" title="Copy the full run trace as Markdown">Copy All</button>
+        <button class="btn btn-sm btn-ghost" id="toggleStatePaneBtn">State &amp; Todo</button>
+      </div>
+    </div>
+
+    <!-- Main Split: Timeline + State -->
+    <div class="content-split">
+      <main class="timeline-pane" id="timelinePane">
+        <div class="empty-state">
+          <h3>Ready to run</h3>
+          <p>Select a workspace directory, enter a goal, and click <b>Run Agent</b> — or choose a previous run on the left.</p>
+        </div>
+      </main>
+
+      <aside class="state-pane" id="statePane">
+        <div>
+          <div class="state-section-title">Milestone Plan (todo_state)</div>
+          <div class="todo-lines" id="todoStateBox">(empty)</div>
+        </div>
+        <div>
+          <div class="state-section-title">Agent Notes</div>
+          <div class="todo-lines" id="agentNotesBox" style="color:var(--text-muted);">(empty)</div>
+        </div>
+        <div>
+          <div class="state-section-title">Read Files</div>
+          <div class="file-chip-list" id="readFilesBox"><span style="color:var(--text-dim); font-size:12px;">(none)</span></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+</div>
+
+<!-- Folder Browser Modal -->
+<div class="modal-backdrop" id="folderModal">
+  <div class="modal">
+    <div class="modal-header">
+      <span>Select Workspace Directory</span>
+      <button class="btn btn-sm btn-ghost" id="closeModalBtn">✕</button>
+    </div>
+    <div class="modal-subbar" id="quickPathsBar"></div>
+    <div class="modal-subbar">
+      <input type="text" class="input" id="modalPathInput" style="flex:1; font-family:var(--mono); font-size:12px;" />
+      <button class="btn btn-sm" id="modalGoBtn">Go</button>
+      <button class="btn btn-sm" id="modalNewFolderBtn">+ Folder</button>
+    </div>
+    <div class="modal-body" id="modalDirList"></div>
+    <div class="modal-footer">
+      <span id="modalSelectedPreview" style="font-family:var(--mono); font-size:11.5px; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></span>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-sm" id="modalCancelBtn">Cancel</button>
+        <button class="btn btn-primary btn-sm" id="modalSelectBtn">Select Folder</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const MD_FENCE = '\x60\x60\x60';
+  const TOKEN_CEILING = 30000;
+
+  const state = {
+    currentRunId: null,
+    currentRunMeta: null,
+    events: [],
+    roleFilter: 'all',
+    eventSource: null,
+    cardActiveTab: {},
+    modalCurrentPath: '',
+  };
+
+  const els = {
+    sidebar: document.getElementById('sidebar'),
+    toggleSidebarBtn: document.getElementById('toggleSidebarBtn'),
+    newRunBtn: document.getElementById('newRunBtn'),
+    runsList: document.getElementById('runsList'),
+    workspaceInput: document.getElementById('workspaceInput'),
+    browseBtn: document.getElementById('browseBtn'),
+    nativePickBtn: document.getElementById('nativePickBtn'),
+    providerSelect: document.getElementById('providerSelect'),
+    settingsBtn: document.getElementById('settingsBtn'),
+    settingsPopover: document.getElementById('settingsPopover'),
+    maxStepsInput: document.getElementById('maxStepsInput'),
+    maxExecutorTurnsInput: document.getElementById('maxExecutorTurnsInput'),
+    createWorkspaceInput: document.getElementById('createWorkspaceInput'),
+    noVerifyInput: document.getElementById('noVerifyInput'),
+    statusBadge: document.getElementById('statusBadge'),
+    runBtn: document.getElementById('runBtn'),
+    stopBtn: document.getElementById('stopBtn'),
+    goalInput: document.getElementById('goalInput'),
+    goalReadonly: document.getElementById('goalReadonly'),
+    goalLabel: document.getElementById('goalLabel'),
+    blockedBar: document.getElementById('blockedBar'),
+    blockedQuestion: document.getElementById('blockedQuestion'),
+    replyInput: document.getElementById('replyInput'),
+    sendReplyBtn: document.getElementById('sendReplyBtn'),
+    roleFilters: document.getElementById('roleFilters'),
+    autoScrollToggle: document.getElementById('autoScrollToggle'),
+    copyTraceBtn: document.getElementById('copyTraceBtn'),
+    toggleStatePaneBtn: document.getElementById('toggleStatePaneBtn'),
+    statePane: document.getElementById('statePane'),
+    timelinePane: document.getElementById('timelinePane'),
+    todoStateBox: document.getElementById('todoStateBox'),
+    agentNotesBox: document.getElementById('agentNotesBox'),
+    readFilesBox: document.getElementById('readFilesBox'),
+    folderModal: document.getElementById('folderModal'),
+    closeModalBtn: document.getElementById('closeModalBtn'),
+    modalCancelBtn: document.getElementById('modalCancelBtn'),
+    modalSelectBtn: document.getElementById('modalSelectBtn'),
+    quickPathsBar: document.getElementById('quickPathsBar'),
+    modalPathInput: document.getElementById('modalPathInput'),
+    modalGoBtn: document.getElementById('modalGoBtn'),
+    modalNewFolderBtn: document.getElementById('modalNewFolderBtn'),
+    modalDirList: document.getElementById('modalDirList'),
+    modalSelectedPreview: document.getElementById('modalSelectedPreview'),
+  };
+
+  function esc(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function formatMs(ms) {
+    if (ms === undefined || ms === null) return '';
+    return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${ms}ms`;
+  }
+
+  function formatTime(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
+  async function api(url, opts = {}) {
+    const res = await fetch(url, {
+      headers: { 'Content-Type': 'application/json' },
+      ...opts,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || `HTTP ${res.status}`);
+    }
+    return data;
+  }
+
+  function setStatus(status) {
+    const st = (status || 'IDLE').toUpperCase();
+    els.statusBadge.className = `status-badge status-${st}`;
+    els.statusBadge.innerHTML = st === 'RUNNING' ? `<span class="pulse"></span>${esc(st)}` : esc(st);
+
+    const active = st === 'RUNNING' || st === 'BLOCKED';
+    els.runBtn.style.display = active ? 'none' : 'inline-flex';
+    els.stopBtn.style.display = active ? 'inline-flex' : 'none';
+    els.stopBtn.disabled = false;
+
+    if (st === 'BLOCKED' && state.currentRunMeta?.pending_question) {
+      els.blockedQuestion.textContent = state.currentRunMeta.pending_question;
+      els.blockedBar.classList.add('visible');
+    } else {
+      els.blockedBar.classList.remove('visible');
+    }
+  }
+
+  function switchToNewRunMode() {
+    closeStream();
+    state.currentRunId = null;
+    state.currentRunMeta = null;
+    state.events = [];
+    els.goalInput.style.display = 'block';
+    els.goalReadonly.style.display = 'none';
+    els.goalLabel.textContent = 'Task / Goal';
+    els.workspaceInput.disabled = false;
+    setStatus('IDLE');
+    renderRunsList();
+    renderTimeline();
+    renderStateSnapshot(null);
+    els.goalInput.focus();
+  }
+
+  function closeStream() {
+    if (state.eventSource) {
+      state.eventSource.close();
+      state.eventSource = null;
+    }
+  }
+
+  async function refreshRunsList() {
+    try {
+      const data = await api('/api/runs');
+      state.runsListData = data.runs || [];
+      renderRunsList();
+    } catch (err) {
+      console.error('Failed to load runs:', err);
+    }
+  }
+
+  function renderRunsList() {
+    const runs = state.runsListData || [];
+    if (!runs.length) {
+      els.runsList.innerHTML = '<div style="padding:12px; color:var(--text-dim); font-size:12px;">No runs yet</div>';
+      return;
+    }
+    els.runsList.innerHTML = runs.map(r => {
+      const active = r.run_id === state.currentRunId ? 'active' : '';
+      const goal = r.goal || r.run_id;
+      const st = r.status || 'UNKNOWN';
+      const steps = r.steps_executed ?? 0;
+      return `
+        <button class="run-item ${active}" data-run-id="${esc(r.run_id)}">
+          <div class="run-item-top">
+            <span class="status-badge status-${esc(st)}" style="font-size:10px; padding:1px 6px;">${esc(st)}</span>
+            <span style="font-size:11px; color:var(--text-dim);">${steps} steps</span>
+          </div>
+          <div class="run-goal-preview" title="${esc(goal)}">${esc(goal)}</div>
+          <div class="run-meta">
+            <span>${esc(formatTime(r.created_at))}</span>
+            <span>${esc(r.source || '')}</span>
+          </div>
+        </button>
+      `;
+    }).join('');
+
+    els.runsList.querySelectorAll('.run-item').forEach(btn => {
+      btn.addEventListener('click', () => loadRun(btn.dataset.runId));
+    });
+  }
+
+  async function loadRun(runId) {
+    closeStream();
+    try {
+      const data = await api(`/api/runs/${encodeURIComponent(runId)}`);
+      state.currentRunId = runId;
+      state.currentRunMeta = data;
+      state.events = data.events || [];
+      state.cardActiveTab = {};
+
+      if (data.workspace) els.workspaceInput.value = data.workspace;
+      if (data.provider && Array.from(els.providerSelect.options).some(o => o.value === data.provider)) {
+        els.providerSelect.value = data.provider;
+      }
+      els.goalInput.style.display = 'none';
+      els.goalReadonly.style.display = 'block';
+      els.goalReadonly.textContent = data.goal || '(no goal)';
+      els.goalLabel.textContent = `Goal (${data.run_id})`;
+
+      setStatus(data.status);
+      renderRunsList();
+      renderTimeline();
+      updateLatestSnapshot();
+
+      if (data.source === 'live' && (data.status === 'RUNNING' || data.status === 'BLOCKED')) {
+        const lastSeq = state.events.length ? state.events[state.events.length - 1]._seq : -1;
+        openEventStream(runId, lastSeq);
+      }
+    } catch (err) {
+      alert(`Failed to load run: ${err.message}`);
+    }
+  }
+
+  function openEventStream(runId, afterSeq = -1) {
+    closeStream();
+    const es = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events?after=${afterSeq}`);
+    state.eventSource = es;
+
+    es.onmessage = (msg) => {
+      try {
+        const ev = JSON.parse(msg.data);
+        state.events.push(ev);
+        applyLiveEvent(ev);
+      } catch (e) {
+        console.error('Bad SSE event:', e);
+      }
+    };
+
+    es.addEventListener('done', (msg) => {
+      try {
+        const payload = JSON.parse(msg.data);
+        if (state.currentRunMeta) state.currentRunMeta.status = payload.status;
+        setStatus(payload.status);
+      } catch (_) {}
+      closeStream();
+      refreshRunsList();
+    });
+
+    es.onerror = () => {};
+  }
+
+  function applyLiveEvent(ev) {
+    const kind = ev.kind;
+    const d = ev.data || {};
+    if (kind === 'state_snapshot') {
+      if (state.currentRunMeta) state.currentRunMeta.status = d.status;
+      setStatus(d.status);
+      renderStateSnapshot(d);
+    } else if (kind === 'blocked') {
+      if (state.currentRunMeta) {
+        state.currentRunMeta.status = 'BLOCKED';
+        state.currentRunMeta.pending_question = ev.message || '';
+      }
+      setStatus('BLOCKED');
+    } else if (kind === 'terminated') {
+      if (state.currentRunMeta) state.currentRunMeta.status = d.status || 'COMPLETED';
+      setStatus(d.status || 'COMPLETED');
+      refreshRunsList();
+    }
+    renderTimeline();
+    if (els.autoScrollToggle.checked) {
+      els.timelinePane.scrollTop = els.timelinePane.scrollHeight;
+    }
+  }
+
+  function updateLatestSnapshot() {
+    let latest = null;
+    for (let i = state.events.length - 1; i >= 0; i--) {
+      if (state.events[i].kind === 'state_snapshot') {
+        latest = state.events[i].data;
+        break;
+      }
+    }
+    renderStateSnapshot(latest);
+  }
+
+  function renderStateSnapshot(snap) {
+    if (!snap) {
+      els.todoStateBox.textContent = '(empty)';
+      els.agentNotesBox.textContent = '(empty)';
+      els.readFilesBox.innerHTML = '<span style="color:var(--text-dim); font-size:12px;">(none)</span>';
+      return;
+    }
+    els.todoStateBox.textContent = snap.todo_state || '(empty)';
+    els.agentNotesBox.textContent = snap.agent_notes || '(empty)';
+    const files = snap.read_files || [];
+    if (!files.length) {
+      els.readFilesBox.innerHTML = '<span style="color:var(--text-dim); font-size:12px;">(none)</span>';
+    } else {
+      els.readFilesBox.innerHTML = files.map(f => {
+        const range = f.full ? 'full' : (f.slices || []).map(s => `${s[0]}-${s[1]}`).join(',');
+        return `<div class="file-chip" title="${esc(f.path)}"><span>${esc(f.path)}</span><span style="color:var(--text-dim);">${esc(range)}</span></div>`;
+      }).join('');
+    }
+  }
+
+  function buildTimelineItems(events) {
+    const items = [];
+    const pendingByKey = new Map();
+
+    for (const ev of events) {
+      const kind = ev.kind;
+      const d = ev.data || {};
+
+      if (kind === 'llm_request') {
+        const key = `${ev.step_index}:${ev.role}:${d.executor_turn || 1}:${d.attempt || 1}:${d.nonce || ''}`;
+        const card = {
+          type: 'model_call',
+          key,
+          step_index: ev.step_index,
+          role: ev.role,
+          attempt: d.attempt || 1,
+          executor_turn: d.executor_turn || null,
+          max_executor_turns: d.max_executor_turns || null,
+          timestamp: ev.timestamp,
+          total_tokens: d.total_tokens || 0,
+          block_tokens: d.block_tokens || {},
+          status: 'pending',
+          response: null,
+          error: null,
+          executed_tools: [],
+        };
+        pendingByKey.set(key, card);
+        items.push(card);
+      } else if (kind === 'llm_response') {
+        const key = `${ev.step_index}:${ev.role}:${d.executor_turn || 1}:${d.attempt || 1}:${d.nonce || ''}`;
+        let card = pendingByKey.get(key);
+        if (!card) {
+          card = {
+            type: 'model_call',
+            key,
+            step_index: ev.step_index,
+            role: ev.role,
+            attempt: d.attempt || 1,
+            executor_turn: d.executor_turn || null,
+            max_executor_turns: d.max_executor_turns || null,
+            timestamp: ev.timestamp,
+            total_tokens: d.total_tokens || 0,
+            block_tokens: d.block_tokens || {},
+            executed_tools: [],
+          };
+          items.push(card);
+        }
+        card.status = d.parse_ok === false ? 'parse_error' : 'ok';
+        card.response = d;
+        card.duration_ms = d.duration_ms;
+        if (d.total_tokens !== undefined) card.total_tokens = d.total_tokens;
+      } else if (kind === 'llm_error') {
+        const key = `${ev.step_index}:${ev.role}:${d.executor_turn || 1}:${d.attempt || 1}:${d.nonce || ''}`;
+        let card = pendingByKey.get(key);
+        if (!card) {
+          card = {
+            type: 'model_call',
+            key,
+            step_index: ev.step_index,
+            role: ev.role,
+            attempt: d.attempt || 1,
+            executor_turn: d.executor_turn || null,
+            max_executor_turns: d.max_executor_turns || null,
+            timestamp: ev.timestamp,
+            total_tokens: 0,
+            block_tokens: {},
+            executed_tools: [],
+          };
+          items.push(card);
+        }
+        card.status = 'error';
+        card.error = ev.message;
+        card.duration_ms = d.duration_ms;
+        card.error_data = d;
+      } else if (kind === 'tool_executed') {
+        let attached = false;
+        const evTurn = d.executor_turn || null;
+        for (let i = items.length - 1; i >= 0; i--) {
+          const item = items[i];
+          if (
+            item.type === 'model_call' &&
+            item.step_index === ev.step_index &&
+            item.role === 'executor' &&
+            (evTurn === null || item.executor_turn === null || item.executor_turn === evTurn)
+          ) {
+            item.executed_tools.push(ev);
+            attached = true;
+            break;
+          }
+        }
+        if (!attached) {
+          items.push({ type: 'tool_executed', event: ev });
+        }
+      } else if (kind === 'verification' || kind === 'blocked' || kind === 'terminated') {
+        items.push({ type: kind, event: ev });
+      }
+    }
+    return items;
+  }
+
+  function renderTimeline() {
+    if (!state.events.length && !state.currentRunId) {
+      els.timelinePane.innerHTML = `
+        <div class="empty-state">
+          <h3>Ready to run</h3>
+          <p>Select a workspace directory, enter a goal, and click <b>Run Agent</b> — or choose a previous run on the left.</p>
+        </div>`;
+      return;
+    }
+
+    const items = buildTimelineItems(state.events).filter(item => {
+      if (state.roleFilter === 'all') return true;
+      if (state.roleFilter === 'tools') {
+        return item.type === 'verification' || item.type === 'tool_executed' ||
+          (item.type === 'model_call' && (item.executed_tools.length > 0 || (item.response?.native_tool_calls || []).length > 0));
+      }
+      return item.type === 'model_call' && item.role === state.roleFilter;
+    });
+
+    if (!items.length) {
+      els.timelinePane.innerHTML = '<div class="empty-state"><p>No events match the selected filter.</p></div>';
+      return;
+    }
+
+    els.timelinePane.innerHTML = items.map(item => {
+      if (item.type === 'model_call') return renderModelCard(item);
+      if (item.type === 'verification') return renderVerificationCard(item.event);
+      if (item.type === 'blocked') return renderBlockedCard(item.event);
+      if (item.type === 'terminated') return renderTerminatedCard(item.event);
+      if (item.type === 'tool_executed') return renderStandaloneTool(item.event);
+      return '';
+    }).join('');
+
+    els.timelinePane.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.cardActiveTab[btn.dataset.cardKey] = btn.dataset.tab;
+        renderTimeline();
+      });
+    });
+
+    els.timelinePane.querySelectorAll('.copy-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = document.getElementById(btn.dataset.target);
+        if (target) {
+          navigator.clipboard.writeText(target.textContent || '');
+          const orig = btn.textContent;
+          btn.textContent = 'Copied';
+          setTimeout(() => { btn.textContent = orig; }, 1000);
+        }
+      });
+    });
+  }
+
+  function renderModelCard(card) {
+    const resp = card.response || {};
+    const thoughts = (resp.thoughts || '').trim();
+    const answer = (resp.answer || '').trim();
+    const nativeCalls = resp.native_tool_calls || [];
+    const execTools = card.executed_tools || [];
+    const toolCount = Math.max(nativeCalls.length, execTools.length);
+
+    let defaultTab = 'output';
+    if (thoughts) defaultTab = 'thoughts';
+    if (toolCount > 0 && card.role === 'executor' && !thoughts) defaultTab = 'tools';
+    const activeTab = state.cardActiveTab[card.key] || defaultTab;
+
+    let statusHtml = '<span class="wait-tag">CALLING...</span>';
+    if (card.status === 'ok') statusHtml = '<span class="ok-tag">OK</span>';
+    else if (card.status === 'parse_error') statusHtml = '<span class="err-tag">PARSE ERROR</span>';
+    else if (card.status === 'error') statusHtml = '<span class="err-tag">API ERROR</span>';
+
+    const blocks = card.block_tokens || {};
+    const tokenTitle = Object.entries(blocks).map(([k, v]) => `${k}=${v}`).join(', ');
+    const copyId = `copy_${card.key.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+    const turnTag = card.executor_turn && card.max_executor_turns
+      ? `<span class="step-tag">Turn ${card.executor_turn}/${card.max_executor_turns}</span>`
+      : '';
+
+    let bodyHtml = '';
+    if (card.status === 'pending') {
+      bodyHtml = `<div style="color:var(--text-muted); font-size:12px;">Waiting for model response...</div>`;
+    } else if (activeTab === 'thoughts') {
+      bodyHtml = `
+        <div class="section-toolbar">
+          <span>Model thoughts</span>
+          <button class="btn btn-sm btn-ghost copy-btn" data-target="${copyId}">Copy</button>
+        </div>
+        <pre class="code-box thoughts-box" id="${copyId}">${esc(thoughts || '(no thoughts returned)')}</pre>
+      `;
+    } else if (activeTab === 'output') {
+      const errBanner = resp.parse_error
+        ? `<div class="event-banner err" style="margin-bottom:8px;"><b>Parse error:</b> ${esc(resp.parse_error)}</div>`
+        : (card.error ? `<div class="event-banner err" style="margin-bottom:8px;"><b>Error:</b> ${esc(card.error)}</div>` : '');
+      bodyHtml = `
+        ${errBanner}
+        <div class="section-toolbar">
+          <span>Model output</span>
+          <button class="btn btn-sm btn-ghost copy-btn" data-target="${copyId}">Copy</button>
+        </div>
+        <pre class="code-box" id="${copyId}">${esc(answer || '(empty text response)')}</pre>
+      `;
+    } else if (activeTab === 'tools') {
+      bodyHtml = renderToolsSection(nativeCalls, execTools);
+    } else if (activeTab === 'prompt') {
+      const sysInst = resp.system_instruction || card.error_data?.system_instruction || '';
+      const question = resp.question || card.error_data?.question || '';
+      bodyHtml = `
+        <div class="section-toolbar"><span>System Instruction</span></div>
+        <pre class="code-box" style="margin-bottom:8px; max-height:240px;">${esc(sysInst)}</pre>
+        <div class="section-toolbar"><span>Prompt / Conversation</span></div>
+        <pre class="code-box" style="max-height:300px;">${esc(question)}</pre>
+      `;
+    }
+
+    return `
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title-left">
+            <span class="step-tag">Step ${card.step_index}</span>
+            ${turnTag}
+            <span class="role-badge role-${esc(card.role)}">${esc(card.role)}</span>
+            ${card.attempt > 1 ? `<span class="step-tag">attempt ${card.attempt}</span>` : ''}
+            ${statusHtml}
+          </div>
+          <div class="card-title-right">
+            <span title="${esc(tokenTitle)}">${card.total_tokens}/${TOKEN_CEILING} tok</span>
+            ${card.duration_ms != null ? `<span>${formatMs(card.duration_ms)}</span>` : ''}
+            <span>${formatTime(card.timestamp)}</span>
+          </div>
+        </div>
+        <div class="card-tabs">
+          <button class="tab-btn ${activeTab === 'thoughts' ? 'active' : ''}" data-card-key="${esc(card.key)}" data-tab="thoughts">
+            Thoughts ${thoughts ? `<span class="tab-count">${thoughts.length}c</span>` : ''}
+          </button>
+          <button class="tab-btn ${activeTab === 'output' ? 'active' : ''}" data-card-key="${esc(card.key)}" data-tab="output">
+            Full Output
+          </button>
+          <button class="tab-btn ${activeTab === 'tools' ? 'active' : ''}" data-card-key="${esc(card.key)}" data-tab="tools">
+            Tools ${toolCount ? `<span class="tab-count">${toolCount}</span>` : ''}
+          </button>
+          <button class="tab-btn ${activeTab === 'prompt' ? 'active' : ''}" data-card-key="${esc(card.key)}" data-tab="prompt">
+            Prompt
+          </button>
+        </div>
+        <div class="card-body">${bodyHtml}</div>
+      </div>
+    `;
+  }
+
+  function renderToolsSection(nativeCalls, execTools) {
+    if (!nativeCalls.length && !execTools.length) {
+      return '<div style="color:var(--text-dim); font-size:12px;">No tools were called (step completed with text response).</div>';
+    }
+    if (execTools.length) {
+      return `<div class="tool-list">${execTools.map(ev => {
+        const d = ev.data || {};
+        const badge = d.success ? '<span class="ok-tag">OK</span>' : '<span class="err-tag">ERR</span>';
+        const argsStr = JSON.stringify(d.args || {}, null, 2);
+        return `
+          <div class="tool-item">
+            <div class="tool-head">
+              <span class="tool-name">${esc(d.tool)}</span>
+              ${badge}
+            </div>
+            <div class="tool-args">${esc(argsStr)}</div>
+            ${d.result_preview ? `<div class="tool-result">${esc(d.result_preview)}</div>` : ''}
+          </div>
+        `;
+      }).join('')}</div>`;
+    }
+    return `<div class="tool-list">${nativeCalls.map(c => {
+      const fn = c.function || {};
+      let args = fn.arguments;
+      if (typeof args === 'string') {
+        try { args = JSON.stringify(JSON.parse(args), null, 2); } catch (_) {}
+      } else {
+        args = JSON.stringify(args || {}, null, 2);
+      }
+      return `
+        <div class="tool-item">
+          <div class="tool-head"><span class="tool-name">${esc(fn.name || 'unknown')}</span><span class="step-tag">requested</span></div>
+          <div class="tool-args">${esc(args)}</div>
+        </div>
+      `;
+    }).join('')}</div>`;
+  }
+
+  function renderStandaloneTool(ev) {
+    const d = ev.data || {};
+    const badge = d.success ? '<span class="ok-tag">OK</span>' : '<span class="err-tag">ERR</span>';
+    return `
+      <div class="tool-item">
+        <div class="tool-head">
+          <div><span class="step-tag">Step ${ev.step_index}</span> <span class="tool-name">${esc(d.tool)}</span></div>
+          ${badge}
+        </div>
+        <div class="tool-args">${esc(JSON.stringify(d.args || {}, null, 2))}</div>
+        ${d.result_preview ? `<div class="tool-result">${esc(d.result_preview)}</div>` : ''}
+      </div>
+    `;
+  }
+
+  function renderVerificationCard(ev) {
+    const d = ev.data || {};
+    const passed = !!d.passed;
+    return `
+      <div class="event-banner ${passed ? 'ok' : 'err'}">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div><span class="step-tag">Step ${ev.step_index}</span> <span class="role-badge role-verifier">verifier</span> <b>${passed ? 'PASS' : 'FAIL'}</b> — ${esc(ev.message)}</div>
+          <span style="font-size:11px; color:var(--text-muted);">${formatTime(ev.timestamp)}</span>
+        </div>
+        ${!passed && d.diagnostics ? `<pre class="code-box" style="max-height:240px;">${esc(d.diagnostics)}</pre>` : ''}
+      </div>
+    `;
+  }
+
+  function renderBlockedCard(ev) {
+    return `
+      <div class="event-banner warn">
+        <div><span class="step-tag">Step ${ev.step_index}</span> <b>BLOCKED (Awaiting input):</b> ${esc(ev.message)}</div>
+      </div>
+    `;
+  }
+
+  function renderTerminatedCard(ev) {
+    const d = ev.data || {};
+    const st = d.status || 'TERMINATED';
+    const cls = st === 'COMPLETED' ? 'ok' : (st === 'STOPPED' ? 'warn' : 'err');
+    return `
+      <div class="event-banner ${cls}">
+        <div style="display:flex; justify-content:space-between;">
+          <b>[${esc(st)}]</b>
+          <span style="font-size:11px; color:var(--text-muted);">${formatTime(ev.timestamp)}</span>
+        </div>
+        <div style="white-space:pre-wrap;">${esc(ev.message || '')}</div>
+      </div>
+    `;
+  }
+
+  /* Actions */
+  async function startRun() {
+    const workspace = els.workspaceInput.value.trim();
+    const goal = els.goalInput.value.trim();
+    if (!workspace) return alert('Specify a workspace directory.');
+    if (!goal) return alert('Enter a task goal for the agent.');
+
+    els.runBtn.disabled = true;
+    try {
+      const data = await api('/api/runs', {
+        method: 'POST',
+        body: JSON.stringify({
+          workspace,
+          goal,
+          provider: els.providerSelect.value,
+          max_steps: Number(els.maxStepsInput.value) || 30,
+          max_executor_turns: Number(els.maxExecutorTurnsInput.value) || 24,
+          create_workspace: els.createWorkspaceInput.checked,
+          no_verify: els.noVerifyInput.checked,
+        }),
+      });
+      state.currentRunId = data.run_id;
+      state.currentRunMeta = data;
+      state.events = [];
+      state.cardActiveTab = {};
+
+      els.goalInput.style.display = 'none';
+      els.goalReadonly.style.display = 'block';
+      els.goalReadonly.textContent = data.goal;
+      els.goalLabel.textContent = `Goal (${data.run_id})`;
+      setStatus(data.status);
+      renderTimeline();
+      renderStateSnapshot(null);
+      await refreshRunsList();
+      openEventStream(data.run_id, -1);
+    } catch (err) {
+      alert(`Failed to start run: ${err.message}`);
+    } finally {
+      els.runBtn.disabled = false;
+    }
+  }
+
+  async function stopRun() {
+    if (!state.currentRunId) return;
+    els.stopBtn.disabled = true;
+    try {
+      await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/stop`, { method: 'POST' });
+    } catch (err) {
+      alert(`Stop error: ${err.message}`);
+      els.stopBtn.disabled = false;
+    }
+  }
+
+  async function sendReply() {
+    if (!state.currentRunId) return;
+    const reply = els.replyInput.value.trim();
+    if (!reply) return;
+    els.sendReplyBtn.disabled = true;
+    try {
+      await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/reply`, {
+        method: 'POST',
+        body: JSON.stringify({ reply }),
+      });
+      els.replyInput.value = '';
+      els.blockedBar.classList.remove('visible');
+      setStatus('RUNNING');
+    } catch (err) {
+      alert(`Reply error: ${err.message}`);
+    } finally {
+      els.sendReplyBtn.disabled = false;
+    }
+  }
+
+  /* Folder Browser Modal */
+  async function openFolderModal(initialPath) {
+    els.folderModal.classList.add('open');
+    await browseFolder(initialPath || els.workspaceInput.value.trim());
+  }
+
+  async function browseFolder(path) {
+    try {
+      const data = await api(`/api/fs/list?path=${encodeURIComponent(path || '')}`);
+      state.modalCurrentPath = data.current_path;
+      els.modalPathInput.value = data.current_path;
+      els.modalSelectedPreview.textContent = data.current_path;
+
+      els.quickPathsBar.innerHTML = (data.quick_paths || []).map(q =>
+        `<button class="btn btn-sm" data-path="${esc(q.path)}">${esc(q.label)}</button>`
+      ).join('');
+      els.quickPathsBar.querySelectorAll('button').forEach(b => {
+        b.addEventListener('click', () => browseFolder(b.dataset.path));
+      });
+
+      let rows = '';
+      if (data.parent_path) {
+        rows += `<div class="dir-row" data-path="${esc(data.parent_path)}">📁 .. (up)</div>`;
+      }
+      for (const entry of (data.entries || [])) {
+        rows += `<div class="dir-row" data-path="${esc(entry.path)}">📁 ${esc(entry.name)}</div>`;
+      }
+      if (!data.entries?.length && !data.parent_path) {
+        rows = '<div style="padding:12px; color:var(--text-dim);">Empty directory</div>';
+      }
+      els.modalDirList.innerHTML = rows;
+      els.modalDirList.querySelectorAll('.dir-row').forEach(row => {
+        row.addEventListener('click', () => browseFolder(row.dataset.path));
+      });
+    } catch (err) {
+      alert(`Failed to open directory: ${err.message}`);
+    }
+  }
+
+  /* Event Wiring */
+  els.toggleSidebarBtn.addEventListener('click', () => els.sidebar.classList.toggle('collapsed'));
+  els.toggleStatePaneBtn.addEventListener('click', () => els.statePane.classList.toggle('hidden'));
+  els.copyTraceBtn.addEventListener('click', copyFullTrace);
+  els.newRunBtn.addEventListener('click', switchToNewRunMode);
+  els.runBtn.addEventListener('click', startRun);
+  els.stopBtn.addEventListener('click', stopRun);
+  els.sendReplyBtn.addEventListener('click', sendReply);
+
+  els.goalInput.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      e.preventDefault();
+      startRun();
+    }
+  });
+  els.replyInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      sendReply();
+    }
+  });
+
+  els.settingsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    els.settingsPopover.classList.toggle('open');
+  });
+  document.addEventListener('click', (e) => {
+    if (!els.settingsPopover.contains(e.target) && e.target !== els.settingsBtn) {
+      els.settingsPopover.classList.remove('open');
+    }
+  });
+
+  els.roleFilters.querySelectorAll('.pill').forEach(btn => {
+    btn.addEventListener('click', () => {
+      els.roleFilters.querySelectorAll('.pill').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.roleFilter = btn.dataset.filter;
+      renderTimeline();
+    });
+  });
+
+  els.browseBtn.addEventListener('click', () => openFolderModal(els.workspaceInput.value.trim()));
+  els.closeModalBtn.addEventListener('click', () => els.folderModal.classList.remove('open'));
+  els.modalCancelBtn.addEventListener('click', () => els.folderModal.classList.remove('open'));
+  els.modalSelectBtn.addEventListener('click', () => {
+    if (state.modalCurrentPath) els.workspaceInput.value = state.modalCurrentPath;
+    els.folderModal.classList.remove('open');
+  });
+  els.modalGoBtn.addEventListener('click', () => browseFolder(els.modalPathInput.value.trim()));
+  els.modalPathInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') browseFolder(els.modalPathInput.value.trim());
+  });
+  els.modalNewFolderBtn.addEventListener('click', async () => {
+    const name = prompt('New folder name:');
+    if (!name || !name.trim()) return;
+    try {
+      const created = await api('/api/fs/mkdir', {
+        method: 'POST',
+        body: JSON.stringify({ parent: state.modalCurrentPath, name: name.trim() }),
+      });
+      await browseFolder(created.path);
+    } catch (err) {
+      alert(`Error: ${err.message}`);
+    }
+  });
+
+  els.nativePickBtn.addEventListener('click', async () => {
+    try {
+      const data = await api('/api/fs/pick-native', { method: 'POST' });
+      if (!data.cancelled && data.path) {
+        els.workspaceInput.value = data.path;
+      }
+    } catch (err) {
+      alert(`Native picker: ${err.message}`);
+    }
+  });
+
+  function copyFullTrace() {
+    if (!state.events.length) {
+      alert('No events to copy.');
+      return;
+    }
+    const meta = state.currentRunMeta || {};
+    const lines = [
+      `# Agent Run: ${meta.run_id || state.currentRunId || 'current'}`,
+      `- **Status:** ${meta.status || els.statusBadge.textContent.trim()}`,
+      `- **Workspace:** ${meta.workspace || els.workspaceInput.value.trim()}`,
+      `- **Goal:** ${meta.goal || els.goalReadonly.textContent || els.goalInput.value.trim()}`,
+      '',
+    ];
+
+    const items = buildTimelineItems(state.events);
+    for (const item of items) {
+      if (item.type === 'model_call') {
+        const resp = item.response || {};
+        const turnPart = item.executor_turn && item.max_executor_turns
+          ? ` (Turn ${item.executor_turn}/${item.max_executor_turns})`
+          : '';
+        lines.push(`## [Step ${item.step_index}]${turnPart} ${item.role} (${item.status}, ${item.total_tokens}/${TOKEN_CEILING} tok, ${formatMs(item.duration_ms)})`);
+        if (resp.thoughts && resp.thoughts.trim()) {
+          lines.push('### Thoughts', MD_FENCE, resp.thoughts.trim(), MD_FENCE);
+        }
+        if (resp.answer && resp.answer.trim()) {
+          lines.push('### Output', MD_FENCE, resp.answer.trim(), MD_FENCE);
+        }
+        if (resp.parse_error) {
+          lines.push(`**Parse Error:** ${resp.parse_error}`);
+        }
+        if (item.error) {
+          lines.push(`**API Error:** ${item.error}`);
+        }
+        if (item.executed_tools.length) {
+          lines.push('### Tools');
+          for (const t of item.executed_tools) {
+            const d = t.data || {};
+            lines.push(`- **${d.tool}** [${d.success ? 'OK' : 'ERR'}]`);
+            lines.push('  Args: \x60' + JSON.stringify(d.args || {}) + '\x60');
+            if (d.result_preview) {
+              lines.push('  Result:', '  ' + MD_FENCE, d.result_preview, '  ' + MD_FENCE);
+            }
+          }
+        }
+        lines.push('');
+      } else if (item.type === 'tool_executed') {
+        const d = item.event.data || {};
+        lines.push(`- **[Step ${item.event.step_index}] Tool ${d.tool}** [${d.success ? 'OK' : 'ERR'}]: \x60${JSON.stringify(d.args || {})}\x60`);
+        if (d.result_preview) {
+          lines.push('  ' + MD_FENCE, d.result_preview, '  ' + MD_FENCE);
+        }
+      } else if (item.type === 'verification') {
+        const d = item.event.data || {};
+        lines.push(`## [Step ${item.event.step_index}] Verifier: ${d.passed ? 'PASS' : 'FAIL'} — ${item.event.message}`);
+        if (d.diagnostics) {
+          lines.push(MD_FENCE, d.diagnostics.trim(), MD_FENCE);
+        }
+        lines.push('');
+      } else if (item.type === 'blocked') {
+        lines.push(`## [Step ${item.event.step_index}] BLOCKED: ${item.event.message}`, '');
+      } else if (item.type === 'terminated') {
+        const d = item.event.data || {};
+        lines.push(`## [${d.status || 'TERMINATED'}]`, item.event.message || '', '');
+      }
+    }
+
+    navigator.clipboard.writeText(lines.join('\n')).then(() => {
+      const orig = els.copyTraceBtn.textContent;
+      els.copyTraceBtn.textContent = 'Copied!';
+      setTimeout(() => { els.copyTraceBtn.textContent = orig; }, 1400);
+    });
+  }
+
+  /* Init */
+  (async () => {
+    try {
+      const health = await api('/api/health');
+      if (health.default_workspace && !els.workspaceInput.value) {
+        els.workspaceInput.value = health.default_workspace;
+      }
+      await refreshRunsList();
+      if (health.active_run_id) {
+        await loadRun(health.active_run_id);
+      }
+    } catch (err) {
+      console.error('Init error:', err);
+    }
+  })();
+})();
+</script>
+</body>
+</html>
