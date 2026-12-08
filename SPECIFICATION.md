@@ -147,7 +147,7 @@ Silently records pre-run baseline and per-step tree snapshots outside the worksp
 
 ---
 
-## 6. CLI & Web UI (`main.py`, `run_ui.py`, `ui/`)
+## 6. CLI Launcher & Diagnostic Reports (`main.py`, `agent/report.py`)
 
-* CLI entrypoint (`main.py`) with `--provider`, `--model`, `--goal-file`, `--create-workspace`, `--max-steps`, `--max-executor-turns`, `--lint-cmd`, `--no-verify`, `--no-thoughts`, `--show-answers`, JSONL tracing, and graceful `SIGINT` cancellation.
-* Web UI (`run_ui.py` -> `ui/server.py`, `ui/static/index.html`) with live SSE streaming, run history, `BLOCKED` replies, and workspace browsing.
+* CLI entrypoint (`main.py`) supporting both interactive launch (workspace + task prompt) and flags (`-w`/`--workspace`, `-g`/`--goal`, `--goal-file`, `--provider`, `--model`, `--create-workspace`, `--max-steps`, `--max-executor-turns`, `--lint-cmd`, `--no-verify`, `--no-thoughts`, `--show-answers`, `--runs-dir`, `--report-file`, `--log-file`) with graceful `SIGINT` cancellation.
+* Every run writes a self-contained folder under `data/runs/run_<timestamp>/` containing `report.md` (`RunReportWriter` in `agent/report.py` with run summary, anomalies index, non-system prompts, model thoughts/answers, tool calls, and harness events) and `trace.jsonl` (`JsonlEventLogger`).

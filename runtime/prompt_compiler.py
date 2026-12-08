@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 import os
 from pathlib import Path
 import platform
 import shutil
 import sys
+from typing import Any
 
 from runtime.decider_pipeline import DeciderPipeline, SymbolSelectionResult
 from runtime.prompts import build_system_prompt
@@ -79,6 +80,8 @@ class CompiledPrompt:
     block_tokens: dict[str, int]
     total_tokens: int
     selected_symbol_paths: tuple[str, ...] = ()
+    decider_info: dict[str, Any] = field(default_factory=dict)
+    overflow_trims: tuple[str, ...] = ()
 
 
 def _is_agent_venv_for_workspace(agent_venv: Path, workspace_root: Path) -> bool:
@@ -338,6 +341,7 @@ class PromptCompiler:
         notes_text, _ = state.agent_notes.render(max_tokens=budget.agent_notes)
 
         sym_sel: SymbolSelectionResult | None = None
+        decider_info: dict[str, Any] = {}
         if budget.symbol_tables_k > 0 and budget.symbol_tables_tokens > 0:
             sym_sel = self.decider_pipeline.select_symbol_tables(
                 role=role,
@@ -349,6 +353,13 @@ class PromptCompiler:
             )
             symbols_text = sym_sel.rendered_text
             selected_paths = sym_sel.selected_paths
+            decider_info = {
+                "candidate_count": sym_sel.candidate_count,
+                "pre_ranked_by_lexical": sym_sel.pre_ranked_by_lexical,
+                "selection_backend": sym_sel.selection_backend,
+                "decider_error": sym_sel.decider_error,
+                "selected_count": len(selected_paths),
+            }
         else:
             symbols_text = ""
             selected_paths = ()
@@ -376,10 +387,12 @@ class PromptCompiler:
             active_task_text=active_task_text,
         )
         total_tokens = system_tokens + count_tokens(question)
+        overflow_trims: list[str] = []
 
         if total_tokens > self.hard_input_ceiling and symbols_text:
+            before_sym = count_tokens(symbols_text)
             overflow = total_tokens - self.hard_input_ceiling
-            reduced_cap = max(0, count_tokens(symbols_text) - overflow - 64)
+            reduced_cap = max(0, before_sym - overflow - 64)
             if reduced_cap == 0:
                 symbols_text = ""
                 selected_paths = ()
@@ -387,6 +400,10 @@ class PromptCompiler:
                 sym_sel = self.decider_pipeline.render_symbol_tables(
                     sym_sel.ranked_paths,
                     max_tokens=reduced_cap,
+                    candidate_count=sym_sel.candidate_count,
+                    pre_ranked_by_lexical=sym_sel.pre_ranked_by_lexical,
+                    selection_backend=sym_sel.selection_backend,
+                    decider_error=sym_sel.decider_error,
                 )
                 symbols_text = sym_sel.rendered_text
                 selected_paths = sym_sel.selected_paths
@@ -401,6 +418,8 @@ class PromptCompiler:
                 )
                 symbols_text = sym_sel.rendered_text
                 selected_paths = sym_sel.selected_paths
+            after_sym = count_tokens(symbols_text) if symbols_text else 0
+            overflow_trims.append(f"symbol_tables: {before_sym} -> {after_sym}")
             question = _assemble_question(
                 history_text=history_text,
                 notes_text=notes_text,
@@ -412,12 +431,15 @@ class PromptCompiler:
             total_tokens = system_tokens + count_tokens(question)
 
         if total_tokens > self.hard_input_ceiling and read_files_text:
+            before_read = count_tokens(read_files_text)
             overflow = total_tokens - self.hard_input_ceiling
-            reduced_read_cap = max(0, count_tokens(read_files_text) - overflow - 64)
+            reduced_read_cap = max(0, before_read - overflow - 64)
             read_files_text, _ = state.read_files.render(
                 max_tokens=reduced_read_cap,
                 active_error_paths=error_paths,
             )
+            after_read = count_tokens(read_files_text) if read_files_text else 0
+            overflow_trims.append(f"read_files: {before_read} -> {after_read}")
             question = _assemble_question(
                 history_text=history_text,
                 notes_text=notes_text,
@@ -429,9 +451,12 @@ class PromptCompiler:
             total_tokens = system_tokens + count_tokens(question)
 
         if total_tokens > self.hard_input_ceiling and tool_results_text:
+            before_tools = count_tokens(tool_results_text)
             overflow = total_tokens - self.hard_input_ceiling
-            reduced_tool_cap = max(0, count_tokens(tool_results_text) - overflow - 64)
+            reduced_tool_cap = max(0, before_tools - overflow - 64)
             tool_results_text, _ = state.tool_results.render(max_tokens=reduced_tool_cap)
+            after_tools = count_tokens(tool_results_text) if tool_results_text else 0
+            overflow_trims.append(f"tool_results: {before_tools} -> {after_tools}")
             question = _assemble_question(
                 history_text=history_text,
                 notes_text=notes_text,
@@ -443,9 +468,12 @@ class PromptCompiler:
             total_tokens = system_tokens + count_tokens(question)
 
         if total_tokens > self.hard_input_ceiling and history_text:
+            before_hist = count_tokens(history_text)
             overflow = total_tokens - self.hard_input_ceiling
-            reduced_hist_cap = max(256, count_tokens(history_text) - overflow - 64)
+            reduced_hist_cap = max(256, before_hist - overflow - 64)
             history_text, _ = state.dialog_history.render(max_tokens=reduced_hist_cap)
+            after_hist = count_tokens(history_text) if history_text else 0
+            overflow_trims.append(f"dialog_history: {before_hist} -> {after_hist}")
             question = _assemble_question(
                 history_text=history_text,
                 notes_text=notes_text,
@@ -474,4 +502,6 @@ class PromptCompiler:
             block_tokens=block_tokens,
             total_tokens=total_tokens,
             selected_symbol_paths=selected_paths,
+            decider_info=decider_info,
+            overflow_trims=tuple(overflow_trims),
         )

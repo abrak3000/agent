@@ -303,11 +303,13 @@ def _compact_executor_conversation(
     messages: list[dict[str, Any]],
     workspace_root: Path,
     ceiling: int = _HARD_CONVERSATION_SAFETY_CEILING,
+    report_out: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Keep multi-turn Executor conversations strictly within the 30k-token ceiling."""
     if len(messages) <= 1:
         return messages
 
+    tokens_initial = _estimate_conversation_tokens(system_instruction, messages)
     base_user_msg = dict(messages[0])
     groups = _group_executor_turns(messages)
     if not groups:
@@ -317,6 +319,7 @@ def _compact_executor_conversation(
     #    turn wrote or re-read the exact same file.
     later_modified_or_read: set[str] = set()
     updated_groups: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+    superseded_count = 0
     for asst, tools in reversed(groups):
         calls = asst.get("tool_calls") or ()
         call_by_id: dict[str, tuple[str, str | None]] = {}
@@ -352,7 +355,7 @@ def _compact_executor_conversation(
                 and fpath is not None
                 and fpath in later_modified_or_read
             ):
-                tcopy["content"] = json.dumps(
+                new_content = json.dumps(
                     {
                         "success": True,
                         "compacted": True,
@@ -361,6 +364,9 @@ def _compact_executor_conversation(
                     },
                     ensure_ascii=False,
                 )
+                if tcopy.get("content") != new_content:
+                    superseded_count += 1
+                tcopy["content"] = new_content
             new_tools.append(tcopy)
 
         for tmsg in tools:
@@ -373,12 +379,27 @@ def _compact_executor_conversation(
 
     groups = list(reversed(updated_groups))
     rebuilt = _flatten_groups(base_user_msg, groups)
-    if _estimate_conversation_tokens(system_instruction, rebuilt) <= _SOFT_CONVERSATION_COMPACT_TOKENS:
+    tokens_after_superseded = _estimate_conversation_tokens(system_instruction, rebuilt)
+    if tokens_after_superseded <= _SOFT_CONVERSATION_COMPACT_TOKENS:
+        if report_out is not None and superseded_count > 0:
+            report_out.update(
+                {
+                    "tokens_before": tokens_initial,
+                    "tokens_after": tokens_after_superseded,
+                    "stages": ["superseded_reads"],
+                    "superseded_reads": superseded_count,
+                }
+            )
         return rebuilt
+
+    stages: list[str] = []
+    if superseded_count > 0:
+        stages.append("superseded_reads")
 
     # 2. Compact older turn groups (keeping the latest 2 turns verbatim when possible).
     protected_tail = min(2, len(groups))
     cutoff = len(groups) - protected_tail
+    summarized_turns = 0
     for idx in range(cutoff):
         asst, tools = groups[idx]
         compacted_asst = _compact_assistant_args(asst)
@@ -394,15 +415,31 @@ def _compact_executor_conversation(
             for tmsg in tools
         ]
         groups[idx] = (compacted_asst, compacted_tools)
+        summarized_turns += 1
+    if summarized_turns > 0:
+        stages.append("summarized_older_turns")
 
     rebuilt = _flatten_groups(base_user_msg, groups)
-    if _estimate_conversation_tokens(system_instruction, rebuilt) <= ceiling:
+    tokens_after_stage2 = _estimate_conversation_tokens(system_instruction, rebuilt)
+    if tokens_after_stage2 <= ceiling:
+        if report_out is not None:
+            report_out.update(
+                {
+                    "tokens_before": tokens_initial,
+                    "tokens_after": tokens_after_stage2,
+                    "stages": stages,
+                    "superseded_reads": superseded_count,
+                    "summarized_turns": summarized_turns,
+                }
+            )
         return rebuilt
 
     # 3. Evict oldest turn groups atomically while keeping at least the latest turn group.
     evicted_summaries: list[str] = []
+    evicted_turns = 0
     while len(groups) > 1 and _estimate_conversation_tokens(system_instruction, rebuilt) > ceiling:
         dropped_asst, dropped_tools = groups.pop(0)
+        evicted_turns += 1
         briefs: list[str] = []
         for tc in dropped_asst.get("tool_calls") or ():
             fn = tc.get("function") or {}
@@ -421,7 +458,22 @@ def _compact_executor_conversation(
             base_user_msg["content"] = f"{base_text}\n\n{compact_block}"
         rebuilt = _flatten_groups(base_user_msg, groups)
 
-    if _estimate_conversation_tokens(system_instruction, rebuilt) <= ceiling:
+    if evicted_turns > 0:
+        stages.append("evicted_turn_groups")
+
+    tokens_after_stage3 = _estimate_conversation_tokens(system_instruction, rebuilt)
+    if tokens_after_stage3 <= ceiling:
+        if report_out is not None:
+            report_out.update(
+                {
+                    "tokens_before": tokens_initial,
+                    "tokens_after": tokens_after_stage3,
+                    "stages": stages,
+                    "superseded_reads": superseded_count,
+                    "summarized_turns": summarized_turns,
+                    "evicted_turns": evicted_turns,
+                }
+            )
         return rebuilt
 
     # 4. Last resort: shrink tool outputs in the single remaining turn group and trim middle of initial prompt.
@@ -456,6 +508,18 @@ def _compact_executor_conversation(
             base_user_msg["content"] = _cap_conversation_tool_text(base_text, target_tokens)
         rebuilt = _flatten_groups(base_user_msg, groups)
 
+    stages.append("trimmed_last_turn_or_prefix")
+    if report_out is not None:
+        report_out.update(
+            {
+                "tokens_before": tokens_initial,
+                "tokens_after": _estimate_conversation_tokens(system_instruction, rebuilt),
+                "stages": stages,
+                "superseded_reads": superseded_count,
+                "summarized_turns": summarized_turns,
+                "evicted_turns": evicted_turns,
+            }
+        )
     return rebuilt
 
 
@@ -667,6 +731,28 @@ class AgentOrchestrator:
     def run(self) -> OrchestratorResult:
         """Run the orchestrator loop with Step Planner and bounded multi-turn Executor."""
         self._begin_snapshot_run()
+        if self.state.step_index == 0:
+            initial_entries = list(self.state.dialog_history.uncompressed_entries)
+            user_goal = initial_entries[0].content if initial_entries else ""
+            emit_event(
+                self.event_sink,
+                "run_started",
+                0,
+                role="orchestrator",
+                message="Agent run started",
+                workspace_root=str(self.state.workspace_root),
+                user_goal=user_goal,
+                max_steps=self.state.max_steps,
+                max_executor_turns=self.max_executor_turns,
+                model=str(getattr(self.roles.model, "model", "") or ""),
+                base_url=str(getattr(self.roles.model, "base_url", "") or ""),
+                snapshots_available=self._snapshots_active,
+                snapshot_disabled_reason=(
+                    getattr(self._snapshots, "disabled_reason", "")
+                    if self._snapshots is not None
+                    else "disabled"
+                ),
+            )
         self._emit_state_snapshot()
 
         try:
@@ -707,10 +793,39 @@ class AgentOrchestrator:
                         role="step_planner",
                         total_tokens=sp_prompt.total_tokens,
                         block_tokens=sp_prompt.block_tokens,
+                        decider_info=dict(sp_prompt.decider_info),
+                        overflow_trims=list(sp_prompt.overflow_trims),
                     )
+                    if sp_prompt.overflow_trims:
+                        emit_event(
+                            self.event_sink,
+                            "harness_action",
+                            self.state.step_index,
+                            role="orchestrator",
+                            category="prompt_overflow_trim",
+                            message="Step Planner prompt trimmed to fit 30k ceiling: "
+                            + ", ".join(sp_prompt.overflow_trims),
+                            target_role="step_planner",
+                            trims=list(sp_prompt.overflow_trims),
+                        )
+                    todo_updated = sp.todo_state is not None
                     if sp.todo_state is not None:
                         self.state.todo_state = sp.todo_state
                     self.state.agent_notes.apply_update(sp.notes)
+                    emit_event(
+                        self.event_sink,
+                        "step_planner_decision",
+                        self.state.step_index,
+                        role="step_planner",
+                        message=f"status={sp.status}",
+                        status=sp.status,
+                        executor_task=sp.executor_task,
+                        summary=sp.summary,
+                        todo_updated=todo_updated,
+                        todo_state=self.state.todo_state,
+                        notes_mode="UNCHANGED" if sp.notes is None else sp.notes.mode,
+                        notes_chars=len(sp.notes.content) if sp.notes is not None else 0,
+                    )
                     self._emit_state_snapshot()
                 except ModelCancelledError:
                     return self._stop_terminated()
@@ -790,6 +905,18 @@ class AgentOrchestrator:
                     executor_task=sp.executor_task,
                     max_turns=self.max_executor_turns,
                 )
+                if exec_prompt.overflow_trims:
+                    emit_event(
+                        self.event_sink,
+                        "harness_action",
+                        self.state.step_index,
+                        role="orchestrator",
+                        category="prompt_overflow_trim",
+                        message="Executor base prompt trimmed to fit 30k ceiling: "
+                        + ", ".join(exec_prompt.overflow_trims),
+                        target_role="executor",
+                        trims=list(exec_prompt.overflow_trims),
+                    )
                 messages: list[dict[str, Any]] = [
                     {"role": "user", "content": exec_prompt.question},
                 ]
@@ -798,11 +925,13 @@ class AgentOrchestrator:
                 last_command_key: tuple[str, str] | None = None
                 duplicate_streak = 0
                 duplicate_total = 0
+                turns_used = 0
 
                 try:
                     for turn_idx in range(self.max_executor_turns):
                         if self._is_stopped():
                             return self._stop_terminated()
+                        turns_used = turn_idx + 1
 
                         remaining_turns = self.max_executor_turns - turn_idx
                         turn_prompt = exec_prompt
@@ -817,12 +946,40 @@ class AgentOrchestrator:
                                 exec_prompt,
                                 system_instruction=exec_prompt.system_instruction + notice,
                             )
+                            emit_event(
+                                self.event_sink,
+                                "harness_action",
+                                self.state.step_index,
+                                role="orchestrator",
+                                category="turn_budget_notice",
+                                message=f"Injected Turn Budget Notice ({remaining_turns} turn(s) remaining)",
+                                executor_turn=turn_idx + 1,
+                                remaining_turns=remaining_turns,
+                            )
 
+                        compaction_info: dict[str, Any] = {}
                         messages = _compact_executor_conversation(
                             system_instruction=turn_prompt.system_instruction,
                             messages=messages,
                             workspace_root=self.state.workspace_root,
+                            report_out=compaction_info,
                         )
+                        if compaction_info:
+                            stages_str = ", ".join(compaction_info.get("stages") or [])
+                            emit_event(
+                                self.event_sink,
+                                "harness_action",
+                                self.state.step_index,
+                                role="orchestrator",
+                                category="context_compacted",
+                                message=(
+                                    f"Executor context compacted on turn {turn_idx + 1}: "
+                                    f"{compaction_info.get('tokens_before')} -> "
+                                    f"{compaction_info.get('tokens_after')} tokens ({stages_str})"
+                                ),
+                                executor_turn=turn_idx + 1,
+                                **compaction_info,
+                            )
                         approx_tokens = _estimate_conversation_tokens(
                             turn_prompt.system_instruction,
                             messages,
@@ -834,6 +991,8 @@ class AgentOrchestrator:
                             role="executor",
                             total_tokens=approx_tokens,
                             block_tokens=turn_prompt.block_tokens,
+                            decider_info=dict(turn_prompt.decider_info),
+                            overflow_trims=list(turn_prompt.overflow_trims),
                             executor_turn=turn_idx + 1,
                             max_executor_turns=self.max_executor_turns,
                         )
@@ -856,6 +1015,17 @@ class AgentOrchestrator:
                             step_failed = True
                             self.state.tool_results.record_raw("executor", str(exc), is_error=True)
                             turn_summaries.append(f"Executor error on turn {turn_idx + 1}: {exc}")
+                            emit_event(
+                                self.event_sink,
+                                "harness_action",
+                                self.state.step_index,
+                                role="orchestrator",
+                                category="executor_exit",
+                                message=f"Executor aborted on turn {turn_idx + 1} due to protocol/validation error: {exc}",
+                                reason="protocol_error",
+                                turns_used=turns_used,
+                                max_turns=self.max_executor_turns,
+                            )
                             break
 
                         if not exec_out.tool_calls:
@@ -925,12 +1095,31 @@ class AgentOrchestrator:
                                     role="executor",
                                     tool=call.action,
                                     success=False,
+                                    duplicate_blocked=True,
                                     args=call.params,
                                     result_preview=dup_json[:1000],
                                     executor_turn=turn_idx + 1,
                                     max_executor_turns=self.max_executor_turns,
                                 )
-                                if duplicate_streak >= 2 or duplicate_total >= 3:
+                                loop_aborted = duplicate_streak >= 2 or duplicate_total >= 3
+                                emit_event(
+                                    self.event_sink,
+                                    "harness_action",
+                                    self.state.step_index,
+                                    role="orchestrator",
+                                    category="loop_aborted" if loop_aborted else "duplicate_blocked",
+                                    message=(
+                                        f"Loop breaker aborted step after repeated duplicate call: {brief}"
+                                        if loop_aborted
+                                        else f"Blocked duplicate call ({duplicate_streak=}, {duplicate_total=}): {brief}"
+                                    ),
+                                    tool=call.action,
+                                    brief=brief,
+                                    duplicate_streak=duplicate_streak,
+                                    duplicate_total=duplicate_total,
+                                    executor_turn=turn_idx + 1,
+                                )
+                                if loop_aborted:
                                     aborted_by_loop = True
                                     step_failed = True
                                     self.state.tool_results.record_raw(
@@ -1018,11 +1207,34 @@ class AgentOrchestrator:
                 finally:
                     self.dispatcher.cleanup_processes()
 
-                if not finished_by_model and not aborted_by_loop and not step_failed:
+                if finished_by_model:
+                    emit_event(
+                        self.event_sink,
+                        "harness_action",
+                        self.state.step_index,
+                        role="orchestrator",
+                        category="executor_exit",
+                        message=f"Executor finished step normally on turn {turns_used}/{self.max_executor_turns}",
+                        reason="finished_by_model",
+                        turns_used=turns_used,
+                        max_turns=self.max_executor_turns,
+                    )
+                elif not aborted_by_loop and not step_failed:
                     self.state.tool_results.record_raw(
                         "orchestrator",
                         f"Executor reached max_executor_turns ({self.max_executor_turns}) before giving a final report.",
                         is_error=False,
+                    )
+                    emit_event(
+                        self.event_sink,
+                        "harness_action",
+                        self.state.step_index,
+                        role="orchestrator",
+                        category="executor_exit",
+                        message=f"Executor hit max_executor_turns ({self.max_executor_turns}) without final report",
+                        reason="max_executor_turns_reached",
+                        turns_used=turns_used,
+                        max_turns=self.max_executor_turns,
                     )
 
                 if final_executor_summary:
@@ -1059,16 +1271,52 @@ class AgentOrchestrator:
                 self.state.last_step_failed = step_failed
 
                 try:
-                    self.state.dialog_history.compress_if_needed(summarizer=self.summarizer)
+                    compressed_hist = self.state.dialog_history.compress_if_needed(
+                        summarizer=self.summarizer
+                    )
                 except ModelCancelledError:
                     return self._stop_terminated()
+                if compressed_hist:
+                    emit_event(
+                        self.event_sink,
+                        "harness_action",
+                        self.state.step_index,
+                        role="orchestrator",
+                        category="history_compressed",
+                        message=(
+                            "Compressed oldest Dialog History entries "
+                            f"(compressed_chunks={len(self.state.dialog_history.compressed_chunks)}, "
+                            f"uncompressed_entries={len(self.state.dialog_history.uncompressed_entries)})"
+                        ),
+                        compressed_chunks=len(self.state.dialog_history.compressed_chunks),
+                        uncompressed_entries=len(self.state.dialog_history.uncompressed_entries),
+                    )
                 if self._is_stopped():
                     return self._stop_terminated()
 
+                tracked_before = set(self.state.read_files.tracked_paths())
                 self.state.read_files.evict_to_budget(
                     7_500,
                     active_error_paths=self.state.tool_results.active_error_paths(),
                 )
+                tracked_after = set(self.state.read_files.tracked_paths())
+                evicted_read_paths = sorted(tracked_before - tracked_after)
+                if evicted_read_paths:
+                    rel_evicted: list[str] = []
+                    for abs_p in evicted_read_paths:
+                        try:
+                            rel_evicted.append(Path(abs_p).relative_to(self.state.workspace_root).as_posix())
+                        except ValueError:
+                            rel_evicted.append(abs_p)
+                    emit_event(
+                        self.event_sink,
+                        "harness_action",
+                        self.state.step_index,
+                        role="orchestrator",
+                        category="read_files_evicted",
+                        message=f"Evicted {len(rel_evicted)} file(s) from Read Files LRU cache: {', '.join(rel_evicted)}",
+                        evicted_paths=rel_evicted,
+                    )
                 emit_event(
                     self.event_sink,
                     "step_completed",
@@ -1133,6 +1381,14 @@ class AgentOrchestrator:
                 step = self._snapshots.record_step(self.state.step_index, before, after)
             except (SnapshotError, OSError) as exc:
                 self._snapshots.disable(f"Snapshot diff disabled: {exc}")
+                emit_event(
+                    self.event_sink,
+                    "harness_action",
+                    self.state.step_index,
+                    role="orchestrator",
+                    category="snapshot_error",
+                    message=f"Snapshot diff disabled: {exc}",
+                )
                 return
             changed = step.changed_paths()
             if changed:
@@ -1141,6 +1397,15 @@ class AgentOrchestrator:
                     self._pending_paths.add(absolute)
                     self.symbol_cache.invalidate(absolute)
                 self.state.read_files.reconcile_against_disk()
+                emit_event(
+                    self.event_sink,
+                    "harness_action",
+                    self.state.step_index,
+                    role="orchestrator",
+                    category="snapshot_diff",
+                    message=f"Shadow-git detected {len(changed)} changed file(s): {', '.join(changed)}",
+                    changed_paths=list(changed),
+                )
 
         self._snapshot_step_start = after
 
@@ -1215,12 +1480,28 @@ class AgentOrchestrator:
 
         if result.tool_name == "execute_command":
             if "stdout" in result.payload or "stderr" in result.payload:
-                distilled = self.decider_pipeline.distill_terminal_output(
+                distilled, distill_info = self.decider_pipeline.distill_terminal_output_with_info(
                     stdout=str(result.payload.get("stdout", "")),
                     stderr=str(result.payload.get("stderr", "")),
                     exit_code=result.payload.get("exit_code"),
                     command=str(call_params.get("command") or ""),
                 )
+                if distill_info.get("mode") not in {None, "empty", "verbatim"}:
+                    emit_event(
+                        self.event_sink,
+                        "harness_action",
+                        self.state.step_index,
+                        role="decider",
+                        category="terminal_distill",
+                        message=(
+                            f"Terminal output distilled ({distill_info.get('mode')}): "
+                            f"{distill_info.get('raw_tokens')} -> {distill_info.get('distilled_tokens')} tokens "
+                            f"(spans={distill_info.get('spans_count')})"
+                        ),
+                        command=str(call_params.get("command") or ""),
+                        exit_code=result.payload.get("exit_code"),
+                        **distill_info,
+                    )
                 self.state.tool_results.record_execution(result, distilled_command_output=distilled)
                 conv_payload: dict[str, Any] = {
                     "success": result.success,

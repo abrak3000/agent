@@ -51,6 +51,10 @@ class SymbolSelectionResult:
     rendered_text: str
     total_tokens: int
     ranked_paths: tuple[str, ...] = ()
+    candidate_count: int = 0
+    pre_ranked_by_lexical: bool = False
+    selection_backend: str = ""
+    decider_error: str = ""
 
 
 def _lexical_rank(
@@ -207,6 +211,10 @@ class DeciderPipeline:
         ranked_paths: Sequence[str],
         *,
         max_tokens: int,
+        candidate_count: int = 0,
+        pre_ranked_by_lexical: bool = False,
+        selection_backend: str = "",
+        decider_error: str = "",
     ) -> SymbolSelectionResult:
         """Render pre-ranked symbol outlines strictly within ``max_tokens``."""
         if max_tokens <= 0 or not ranked_paths:
@@ -215,6 +223,10 @@ class DeciderPipeline:
                 rendered_text="",
                 total_tokens=0,
                 ranked_paths=tuple(ranked_paths),
+                candidate_count=candidate_count,
+                pre_ranked_by_lexical=pre_ranked_by_lexical,
+                selection_backend=selection_backend,
+                decider_error=decider_error,
             )
 
         selected_paths: list[str] = []
@@ -251,6 +263,10 @@ class DeciderPipeline:
             rendered_text=rendered,
             total_tokens=count_tokens(rendered) if rendered else 0,
             ranked_paths=tuple(ranked_paths),
+            candidate_count=candidate_count,
+            pre_ranked_by_lexical=pre_ranked_by_lexical,
+            selection_backend=selection_backend,
+            decider_error=decider_error,
         )
 
     def select_symbol_tables(
@@ -280,7 +296,9 @@ class DeciderPipeline:
         history_text, _ = state.dialog_history.render(max_tokens=1_500)
         notes_text, _ = state.agent_notes.render()
 
+        pre_ranked = False
         if len(candidates) > MAX_DECIDER_OPTIONS:
+            pre_ranked = True
             boost_rel: set[str] = set()
             for abs_err in state.tool_results.active_error_paths():
                 try:
@@ -302,12 +320,27 @@ class DeciderPipeline:
             f"[Supported Project Files]\n" + "\n".join(candidates)
         )
 
-        ranked_paths = self._rank_candidates(candidates, decider_state)[:top_k]
-        return self.render_symbol_tables(ranked_paths, max_tokens=max_tokens)
+        ranked_paths, backend, decider_err = self._rank_candidates_with_info(candidates, decider_state)
+        return self.render_symbol_tables(
+            ranked_paths[:top_k],
+            max_tokens=max_tokens,
+            candidate_count=len(candidates),
+            pre_ranked_by_lexical=pre_ranked,
+            selection_backend=backend,
+            decider_error=decider_err,
+        )
 
     def _rank_candidates(self, candidates: list[str], decider_state: str) -> list[str]:
+        ranked, _, _ = self._rank_candidates_with_info(candidates, decider_state)
+        return ranked
+
+    def _rank_candidates_with_info(
+        self,
+        candidates: list[str],
+        decider_state: str,
+    ) -> tuple[list[str], str, str]:
         if not candidates:
-            return []
+            return [], "none", ""
 
         decide_fn: Any = getattr(self.decider, "decide", None)
         if callable(decide_fn):
@@ -329,12 +362,12 @@ class DeciderPipeline:
                     if raw_score >= self.min_relevance_score:
                         scored.append((raw_score, path))
                 scored.sort(key=lambda item: (-item[0], item[1]))
-                return [path for _, path in scored]
-            except Exception:  # noqa: BLE001
-                return _lexical_rank(candidates, decider_state)
+                return [path for _, path in scored], "decider_score", ""
+            except Exception as exc:  # noqa: BLE001
+                return _lexical_rank(candidates, decider_state), "lexical_fallback", str(exc)
 
         if len(candidates) <= 1:
-            return list(candidates)
+            return list(candidates), "single_candidate", ""
 
         try:
             choice_result = self.decider.choice(
@@ -343,12 +376,16 @@ class DeciderPipeline:
                 "Select the file most relevant to completing the active task.",
             )
             probs = choice_result.probabilities
-            return sorted(
-                candidates,
-                key=lambda p: (-float(probs.get(p, 0.0)), p),
+            return (
+                sorted(
+                    candidates,
+                    key=lambda p: (-float(probs.get(p, 0.0)), p),
+                ),
+                "decider_choice",
+                "",
             )
-        except Exception:  # noqa: BLE001
-            return _lexical_rank(candidates, decider_state)
+        except Exception as exc:  # noqa: BLE001
+            return _lexical_rank(candidates, decider_state), "lexical_fallback", str(exc)
 
     def distill_terminal_output(
         self,
@@ -359,6 +396,23 @@ class DeciderPipeline:
         command: str = "",
     ) -> str:
         """Keep short command output verbatim and distill >350-token logs via ``locate``."""
+        text, _ = self.distill_terminal_output_with_info(
+            stdout=stdout,
+            stderr=stderr,
+            exit_code=exit_code,
+            command=command,
+        )
+        return text
+
+    def distill_terminal_output_with_info(
+        self,
+        *,
+        stdout: str,
+        stderr: str,
+        exit_code: int | None,
+        command: str = "",
+    ) -> tuple[str, dict[str, Any]]:
+        """Distill terminal output and return diagnostic metadata for the run report."""
         sections: list[str] = []
         if stdout.strip():
             sections.append(f"[stdout]\n{stdout.strip()}")
@@ -366,10 +420,16 @@ class DeciderPipeline:
             sections.append(f"[stderr]\n{stderr.strip()}")
         combined = "\n\n".join(sections)
         if not combined:
-            return ""
+            return "", {"mode": "empty", "raw_tokens": 0, "distilled_tokens": 0, "spans_count": 0}
 
-        if count_tokens(combined) <= VERBATIM_COMMAND_TOKEN_LIMIT:
-            return combined
+        raw_tokens = count_tokens(combined)
+        if raw_tokens <= VERBATIM_COMMAND_TOKEN_LIMIT:
+            return combined, {
+                "mode": "verbatim",
+                "raw_tokens": raw_tokens,
+                "distilled_tokens": raw_tokens,
+                "spans_count": 0,
+            }
 
         locate_input = combined
         if len(combined) > LOCATE_INPUT_CHAR_LIMIT:
@@ -383,11 +443,13 @@ class DeciderPipeline:
 
         query = _build_locate_instruction(command, exit_code)
         spans: list[LocateSpan] = []
+        locate_error = ""
         try:
             locate_res = self.decider.locate(locate_input, query)
             spans = list(locate_res.spans)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             spans = []
+            locate_error = str(exc)
 
         is_failure = exit_code is not None and exit_code != 0
         context_lines = 2 if is_failure else 3
@@ -398,7 +460,16 @@ class DeciderPipeline:
             context_lines=context_lines,
             force_tail_lines=force_tail,
         )
+        mode = "decider_locate" if spans else "tail_fallback"
         if not distilled:
             distilled = "\n".join(locate_input.splitlines()[-TAIL_FALLBACK_LINES:])
+            mode = "tail_fallback"
 
-        return _cap_distilled_output(distilled, DISTILLED_COMMAND_TOKEN_LIMIT)
+        final_text = _cap_distilled_output(distilled, DISTILLED_COMMAND_TOKEN_LIMIT)
+        return final_text, {
+            "mode": mode,
+            "raw_tokens": raw_tokens,
+            "distilled_tokens": count_tokens(final_text),
+            "spans_count": len(spans),
+            "locate_error": locate_error,
+        }

@@ -395,6 +395,8 @@ class RoleExecutor:
             total_tokens=total_tokens,
             block_tokens=compiled.block_tokens,
             selected_symbol_paths=list(compiled.selected_symbol_paths),
+            decider_info=dict(compiled.decider_info),
+            overflow_trims=list(compiled.overflow_trims),
             thoughts=response.thoughts,
             answer=response.answer,
             native_tool_calls=list(response.tool_calls),
